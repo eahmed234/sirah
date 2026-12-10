@@ -414,7 +414,7 @@
     const btns = options.map((o, k) => h("button", { class: "choice", onclick: () => choose(k) },
       h("kbd", {}, k + 1), h("span", {}, rich(o))));
     const out = h("div", { class: "after" });
-    stage.append(prompt, h("div", { class: "choices" }, btns), out);
+    stage.append(...[].concat(prompt), h("div", { class: "choices" }, btns), out);
     function choose(k) {
       if (btns[0].disabled) return;
       const ok = options[k] === correct;
