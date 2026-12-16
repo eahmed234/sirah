@@ -11,7 +11,7 @@
 
   /* ---------- storage ---------- */
   const KEY = "sirah.v1";
-  let S = { items: {}, typing: false, range: null };
+  let S = { items: {}, mem: {}, typing: false, range: null };
   try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch {}
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
   const mark = (id, ok) => { S.items[id] = ok ? 1 : 0; save(); };
@@ -32,6 +32,8 @@
     who: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
     people: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     dates: '<path d="M8 2v4"/><path d="M16 2v4"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18"/>',
+    learn: '<path d="M7 20h10"/><path d="M10 20c5.5-2.5.8-6.4 3-10"/><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     review: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
     mix: '<path d="m18 14 4 4-4 4"/><path d="m18 2 4 4-4 4"/><path d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22"/><path d="M2 6h1.972a4 4 0 0 1 3.6 2.2"/><path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45"/>',
   };
@@ -84,7 +86,7 @@
     .replace(/\bhadhrat\b|\bsayyiduna\b/g, "")
     .replace(/(\d)(st|nd|rd|th)\b/g, "$1")
     .replace(/[^a-z0-9]/g, "")
-    .replace(/(.)\1+/g, "$1");
+    .replace(/([a-z])\1+/g, "$1");
   function lev(a, b) {
     const d = Array.from({ length: b.length + 1 }, (_, i) => i);
     for (let i = 1; i <= a.length; i++) {
@@ -158,7 +160,7 @@
   function page(cls, ...kids) {
     onKey = null;
     app.className = cls;
-    app.replaceChildren(...kids.flat());
+    app.replaceChildren(...kids.flat().filter(Boolean));
     window.scrollTo(0, 0);
   }
   function topbar(backHash, label, right) {
@@ -172,6 +174,360 @@
       done ? icon("check") : n != null ? h("span", { class: "stop-n" }, n) : null);
   }
 
+  /* ---------- memory: learn, then review at growing gaps ----------
+     S.mem[cardId] is either { g } while being learned (g = steps passed)
+     or { b, due } once learned (b = how many spaced reviews it has survived). */
+  const HOUR = 36e5, DAY = 24 * HOUR;
+  const GAPS = [4 * HOUR, 12 * HOUR, DAY, 6 * DAY, 12 * DAY, 48 * DAY, 96 * DAY, 180 * DAY];
+  const STEPS = 4, LONG = 3, NEW_FACTS = 5, REVIEW_SIZE = 20;
+  const stageOf = (id) => {
+    const m = S.mem[id];
+    return !m ? "fresh" : m.due == null ? "learning" : m.b >= LONG ? "long" : "short";
+  };
+  const isDue = (id) => { const m = S.mem[id]; return !!m && m.due != null && m.due <= Date.now(); };
+  const cardsOf = (chs) => chs.flatMap((c) => itemsOf(c, "cards"));
+  function memory(chs) {
+    const r = { long: 0, short: 0, learning: 0, fresh: 0, due: 0, next: null, total: 0 };
+    for (const it of cardsOf(chs)) {
+      r.total++; r[stageOf(it.id)]++;
+      const m = S.mem[it.id];
+      if (!m || m.due == null) continue;
+      if (isDue(it.id)) r.due++;
+      else if (r.next == null || m.due < r.next) r.next = m.due;
+    }
+    return r;
+  }
+  function until(ts) {
+    const min = Math.max(1, Math.ceil((ts - Date.now()) / 6e4));
+    const say = (n, u) => `${n} ${u}${n === 1 ? "" : "s"}`;
+    if (min < 60) return say(min, "minute");
+    if (min < 48 * 60) return say(Math.round(min / 60), "hour");
+    return say(Math.round(min / 1440), "day");
+  }
+
+  const words = (a) => String(a).replace(/\s*\((RA|AS)\)/g, "").replace(/\s+ﷺ/g, " ﷺ").split(/[ \n]+/)
+    .map((w) => w.replace(/^[“”".,;:!?()]+|[“”".,;:!?()]+$/g, "")).filter(Boolean);
+  const kindOf = (q) => {
+    q = q.toLowerCase();
+    if (/\bhow (many|much|long|old|far|big|tall)\b|\bwhat age\b/.test(q)) return "number";
+    if (/\bwhen\b|\b(which|what) (year|month|day|date|time)\b/.test(q)) return "time";
+    if (/\bwhere\b|\b(which|what) (place|city|town|valley|well|mountain)\b/.test(q)) return "place";
+    if (/\bwhy\b/.test(q)) return "why";
+    if (/\bwho(m|se)?\b/.test(q)) return "who";
+    return "what";
+  };
+  // What an answer looks like, so wrong options can share its shape.
+  function shape(a) {
+    const t = plain(a);
+    if (/^[“"‘]/.test(t) && /[”"’][.!]?$/.test(t)) return "quote";
+    if (digits(t) && t.length < 28) return "number";
+    if (/^(because|so that|out of|for fear)\b/i.test(t)) return "reason";
+    if (/^(to|that|he|she|they|it|his|her|their|by|in|at|on|from)\b/i.test(t)) return t.split(" ")[0].toLowerCase();
+    if (/\((RA|AS)\)|\b(bin|ibn|bint|abu|umm?e?)\b|^hadhrat/i.test(a) && t.length < 45) return "name";
+    if (/^(the )?[A-Z‘’][^ ]*( [A-Z‘’][^ ]*)*\.?$/.test(t) && t.split(" ").length <= 4) return "name";
+    return "phrase";
+  }
+  const DULL = new Set("what which who whom whose when where why how many much long did does was were is are the of to in on at for and with by from his her their him he she they that this rasulullah hadhrat allah ta ala after before".split(" "));
+  const content = (q) => new Set(plain(q).toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2 && !DULL.has(w)));
+  let profiles = null;
+  const profile = () => profiles || (profiles = cardsOf(DATA).map((o) => ({
+    o, a: norm(o.a), kind: kindOf(o.q), shape: shape(o.a), num: parseInt(digits(o.a), 10), terms: content(o.q), unit: content(o.a),
+  })));
+  const overlap = (x, y) => { let n = 0; for (const w of x) if (y.has(w)) n++; return n; };
+  // Wrong options that look like the right one: same sort of question and answer, similar length, near in the book.
+  function lookalikes(it, n, key) {
+    const all = profile(), me = all.find((x) => x.o.id === it.id), len = it[key].length;
+    const seen = new Set([norm(it[key])]);
+    return all.filter((x) => x !== me && x.a && !x.a.includes(me.a) && !me.a.includes(x.a)).map((x) => {
+      let cost = (x.kind === me.kind ? 0 : 50) + (x.shape === me.shape ? 0 : 40) + Math.random() * 10 +
+        Math.min(Math.abs(x.o.ch.id - it.ch.id), 6) * 2 + (Math.abs(x.o[key].length - len) / Math.max(len, 12)) * 25 -
+        Math.min(overlap(x.terms, me.terms), 3) * 9;
+      if (me.shape === "number" && x.shape === "number") {
+        cost += Math.min(Math.abs(Math.log((x.num + 1) / (me.num + 1))), 5) * 8;
+        cost += me.unit.size || x.unit.size ? (overlap(me.unit, x.unit) ? -10 : 12) : 0;
+      }
+      return [cost, x.o];
+    }).sort((p, q) => p[0] - q[0]).map(([, o]) => o)
+      .filter((o) => { const k = norm(o[key]); if (seen.has(k)) return false; seen.add(k); return true; })
+      .slice(0, n);
+  }
+  // The same fact as a hand-written multiple choice question, when the chapter has one.
+  function writtenFor(it) {
+    const mine = norm(it.a), terms = content(it.q), kind = kindOf(it.q);
+    let best = null, top = 0.6;
+    for (const m of it.ch.mcq) {
+      const right = norm(m.choices[m.answer]);
+      if (!right || !(right === mine || right.includes(mine) || mine.includes(right)) || kindOf(m.q) !== kind) continue;
+      const t = content(m.q), score = (2 * overlap(t, terms)) / (t.size + terms.size || 1);
+      if (score >= top) { top = score; best = m; }
+    }
+    return best;
+  }
+
+  // Number words and digits count as the same answer: "seventy" = "70".
+  const UNITS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+  const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+  function digits(s) {
+    const out = [];
+    let cur = null, sum = 0;
+    const flush = () => { if (cur != null) out.push(sum + cur); cur = null; sum = 0; };
+    for (const t of plain(s).toLowerCase().replace(/(\d)[ ,](?=\d{3}\b)/g, "$1").split(/[^a-z0-9]+/)) {
+      if (!t) continue;
+      const u = UNITS.indexOf(t), d = TENS.indexOf(t);
+      if (/^\d+(st|nd|rd|th)?$/.test(t)) { flush(); cur = parseInt(t, 10); }
+      else if (u >= 0) cur = (cur || 0) + u;
+      else if (d > 1) cur = (cur || 0) + d * 10;
+      else if (t === "hundred") cur = (cur || 1) * 100;
+      else if (t === "thousand") { sum += (cur || 1) * 1000; cur = 0; }
+      else if (t === "and" && cur != null) continue;
+      else flush();
+    }
+    flush();
+    return out.join(",");
+  }
+  function typedRight(typed, it) {
+    if (closeEnough(typed, it.a)) return true;
+    const want = digits(it.a);
+    return !!want && kindOf(it.q) === "number" && digits(typed) === want;
+  }
+
+  // Easy tests first, recall from nothing last.
+  function testFor(it, level) {
+    const n = words(it.a).length;
+    if (level === 0) return "pick";
+    if (level === 1) return n >= 5 ? "reverse" : "pick";
+    if (level === 2) return n === 1 ? "type" : n <= 12 ? "build" : "reverse";
+    return n <= 3 ? "type" : n <= 12 ? "build" : "pick";
+  }
+  const TESTS = {
+    pick(it, stage, ctx) {
+      const m = writtenFor(it);
+      if (m) return choiceQuestion(stage, ctx, h("h1", { class: "q" }, rich(m.q)), shuffle(m.choices), m.choices[m.answer]);
+      choiceQuestion(stage, ctx, h("h1", { class: "q" }, rich(it.q)),
+        shuffle([it.a, ...lookalikes(it, 3, "a").map((o) => o.a)]), it.a);
+    },
+    reverse(it, stage, ctx) {
+      choiceQuestion(stage, ctx, [h("p", { class: "kicker" }, "Which question does this answer"), h("h1", { class: "q" }, rich(it.a))],
+        shuffle([it.q, ...lookalikes(it, 3, "q").map((o) => o.q)]), it.q);
+    },
+    build(it, stage, ctx) {
+      const want = words(it.a), placed = [];
+      const have = new Set(want.map(norm));
+      const extra = [];
+      for (const o of lookalikes(it, 12, "a")) for (const w of shuffle(words(o.a))) {
+        if (extra.length < 3 && norm(w).length > 2 && !have.has(norm(w))) { have.add(norm(w)); extra.push(w); break; }
+      }
+      const line = h("div", { class: "line", "aria-label": "Your answer" });
+      const pool = h("div", { class: "words" });
+      const check = h("button", { class: "btn primary", disabled: true, onclick: () => submit() }, "Check");
+      const body = h("div", {}, line, pool, h("div", { class: "actions" }, check));
+      for (const w of shuffle([...want, ...extra])) {
+        const b = h("button", { class: "word-tile" }, rich(w));
+        b.addEventListener("click", () => {
+          const at = placed.findIndex((x) => x.b === b);
+          if (at >= 0) { placed.splice(at, 1); pool.append(b); } else { placed.push({ b, w }); line.append(b); }
+          check.disabled = !placed.length;
+        });
+        pool.append(b);
+      }
+      function submit() {
+        if (!placed.length) return;
+        const got = placed.map((x) => norm(x.w)), need = want.map(norm);
+        // A list like "Abu Bakr and Bilal" is right in either order.
+        const list = /\band\b|[,;]/.test(it.a);
+        const ok = got.join(" ") === need.join(" ") || (list && got.sort().join(" ") === need.sort().join(" "));
+        ctx.answered(ok);
+        body.replaceChildren(feedback(ok, ok ? "Correct" : "Not quite"), h("p", { class: "reveal" }, rich(it.a)));
+        nextBtn(ctx, body);
+      }
+      onKey = (e) => { if (e.key === "Enter" && !e.target.closest(".word-tile, .btn")) submit(); };
+      stage.append(h("p", { class: "kicker" }, "Tap the words to build the answer"), h("h1", { class: "q" }, rich(it.q)), body);
+    },
+    type(it, stage, ctx) {
+      const input = h("input", { class: "input", type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false", "aria-label": "Your answer" });
+      const body = h("div", {});
+      const submit = (skip) => {
+        const given = input.value.trim();
+        if (!given && !skip) return;
+        const ok = !skip && typedRight(given, it);
+        ctx.answered(ok);
+        body.replaceChildren(feedback(ok, ok ? "Correct" : skip ? "Here it is" : `You answered “${given}”`), h("p", { class: "reveal" }, rich(it.a)));
+        nextBtn(ctx, body);
+        if (!ok && !skip) body.append(h("button", { class: "link", onclick: () => { ctx.answered(true); ctx.next(); } }, "I only spelled it differently"));
+      };
+      body.append(h("div", { class: "typed" }, input, h("button", { class: "btn primary", onclick: () => submit(false) }, "Check")),
+        h("button", { class: "link", onclick: () => submit(true) }, "I don’t know"));
+      onKey = (e) => { if (e.key === "Enter" && e.target === input) { e.preventDefault(); submit(false); } };
+      stage.append(h("p", { class: "kicker" }, "Type the answer"), h("h1", { class: "q" }, rich(it.q)), body);
+      input.focus({ preventScroll: true });
+    },
+  };
+  const steps = (n) => h("span", { class: "steps", role: "img", "aria-label": `${n} of ${STEPS} steps` },
+    Array.from({ length: STEPS }, (_, k) => h("i", { class: k < n ? "ok" : "" })));
+  const note = (title, back, head, text) => page("run", topbar(back, title),
+    h("div", { class: "empty" }, h("h1", {}, head), h("p", {}, text), h("div", { class: "actions" }, h("a", { class: "btn", href: back }, "Done"))));
+
+  // Meet five new facts, then pass four harder and harder tests on each, mixed together.
+  function learn(chs, back, title) {
+    const open = cardsOf(chs).filter((it) => ["fresh", "learning"].includes(stageOf(it.id)));
+    if (!open.length) return note(title, back, "Nothing new left here", "Every fact is learned. Come back when reviews are due");
+    const batch = [...open.filter((it) => S.mem[it.id]), ...open.filter((it) => !S.mem[it.id])].slice(0, NEW_FACTS)
+      .map((it) => ({ it, g: (S.mem[it.id] || {}).g || 0, met: !!S.mem[it.id], last: -1 }));
+    let turn = 0;
+    const left = () => batch.filter((x) => x.g < STEPS);
+    function frame(x, kicker) {
+      const stage = h("div", { class: "stage" });
+      const got = batch.reduce((n, y) => n + y.g, 0);
+      page("run",
+        topbar(back, title, h("span", { class: "meta" }, `${batch.length - left().length} of ${batch.length} learned`)),
+        h("div", { class: "dots" }, Array.from({ length: batch.length * STEPS }, (_, k) => h("i", { class: k < got ? "ok" : "" }))),
+        h("p", { class: "from meta" }, kicker || steps(x.g), h("span", {}, `Chapter ${x.it.ch.id} · `, rich(x.it.ch.title))), stage);
+      return stage;
+    }
+    function step() {
+      const live = left();
+      if (!live.length) return finish();
+      const met = live.filter((x) => x.met);
+      const unmet = live.find((x) => !x.met);
+      // Never the same fact twice in a row while there is another to show.
+      const rested = met.filter((x) => turn - x.last > 1).sort((a, b) => a.last - b.last);
+      if (unmet && (met.length < 3 || !rested.length)) return meet(unmet);
+      test(rested[0] || met[0]);
+    }
+    function meet(x) {
+      const stage = frame(x, h("span", { class: "tagline" }, "New"));
+      stage.append(h("div", { class: "flash flipped" },
+        h("span", { class: "flash-side" }, "Learn this"),
+        h("span", { class: "flash-q small" }, rich(x.it.q)),
+        h("span", { class: "flash-a" }, rich(x.it.a))));
+      nextBtn({ next: () => { x.met = true; x.last = turn++; S.mem[x.it.id] = { g: 0 }; save(); step(); } }, stage, "Test me");
+    }
+    function test(x) {
+      let result = false;
+      TESTS[testFor(x.it, x.g)](x.it, frame(x), {
+        answered(ok) { result = ok; },
+        next() {
+          x.g = result ? x.g + 1 : Math.max(0, x.g - 1);
+          x.last = turn++;
+          if (x.g >= STEPS) { S.mem[x.it.id] = { b: 0, due: Date.now() + GAPS[0] }; mark(x.it.id, true); }
+          else { S.mem[x.it.id] = { g: x.g }; save(); }
+          step();
+        },
+      });
+    }
+    function finish() {
+      keepStorage();
+      page("run done", topbar(back, title),
+        h("div", { class: "score" }, h("span", { class: "figure" }, `${batch.length} learned`),
+          h("p", {}, `In short-term memory now. Review them in ${until(Date.now() + GAPS[0])} to make them stick`)),
+        h("div", { class: "actions" },
+          h("button", { class: "btn primary", onclick: () => learn(chs, back, title) }, "Learn more"),
+          h("a", { class: "btn", href: back }, "Done")),
+        factList("Learned this round", batch.map((x) => x.it)));
+    }
+    step();
+  }
+  const factList = (head, list) => list.length ? h("section", { class: "note" }, h("h2", {}, head),
+    h("ul", { class: "missed" }, list.map((it) => h("li", {}, h("span", {}, rich(it.q)), h("strong", {}, rich(it.a)))))) : null;
+
+  // Only facts whose gap has run out. Right: the gap grows. Wrong: back to the shortest gap, and retested now.
+  function recall(chs, back, title) {
+    const due = cardsOf(chs).filter((it) => isDue(it.id)).sort((a, b) => S.mem[a.id].due - S.mem[b.id].due);
+    if (!due.length) {
+      const m = memory(chs);
+      return note(title, back, "Nothing due yet", m.next ? `Next review in ${until(m.next)}. Waiting is what moves facts into long-term memory` : "Learn some facts first, and they will come back here when it is time");
+    }
+    const items = due.slice(0, REVIEW_SIZE);
+    const queue = items.map((it) => ({ it, retry: false }));
+    const results = new Map(), up = [], slipped = [];
+    let i = 0;
+    function step() {
+      if (i >= queue.length) return finish();
+      const { it, retry } = queue[i];
+      const m = S.mem[it.id], was = stageOf(it.id);
+      let result = false;
+      const stage = h("div", { class: "stage" });
+      page("run", topbar(back, title, h("span", { class: "meta" }, `${Math.min(results.size + (retry ? 0 : 1), items.length)} / ${items.length}`)),
+        h("div", { class: "dots" }, items.map((x) => h("i", { class: results.has(x.id) ? (results.get(x.id) ? "ok" : "no") : x === it ? "cur" : "" }))),
+        h("p", { class: "from meta" }, h("span", { class: "tagline" }, retry ? "Once more" : was === "long" ? "Long-term" : "Short-term"),
+          h("span", {}, `Chapter ${it.ch.id} · `, rich(it.ch.title))), stage);
+      TESTS[testFor(it, retry ? 2 : 3)](it, stage, {
+        answered(ok) { result = ok; },
+        next() {
+          if (!retry) {
+            results.set(it.id, result);
+            const b = result ? Math.min(m.b + 1, GAPS.length - 1) : 0;
+            S.mem[it.id] = { b, due: Date.now() + GAPS[b] };
+            mark(it.id, result);
+            if (was !== "long" && stageOf(it.id) === "long") up.push(it);
+            if (!result) slipped.push(it);
+          }
+          if (!result) queue.push({ it, retry: true });
+          i++; step();
+        },
+      });
+    }
+    function finish() {
+      const right = items.length - slipped.length, more = memory(chs).due;
+      page("run done", topbar(back, title),
+        h("div", { class: "score" }, h("span", { class: "figure" }, `${right} / ${items.length}`),
+          h("p", {}, up.length ? `${up.length} moved into long-term memory` : slipped.length ? `${slipped.length} slipped and will come back in ${until(Date.now() + GAPS[0])}` : "All remembered. They will come back after a longer gap")),
+        h("div", { class: "actions" },
+          more ? h("button", { class: "btn primary", onclick: () => recall(chs, back, title) }, `Review ${more} more`) : null,
+          h("a", { class: "btn", href: back }, "Done")),
+        factList("Now in long-term memory", up), factList("Slipped", slipped));
+    }
+    step();
+  }
+
+  const STAGES = [["long", "Long-term"], ["short", "Short-term"], ["learning", "Learning"], ["fresh", "Not started"]];
+  function memoryPanel(chs, base) {
+    const m = memory(chs);
+    const canLearn = m.fresh + m.learning > 0;
+    const review = m.due ? h("a", { class: "btn primary", href: `${base}/recall` }, `Review ${fmt(m.due)} due`) : null;
+    const fresh = canLearn ? h("a", { class: "btn" + (m.due ? "" : " primary"), href: `${base}/learn` }, m.learning ? "Keep learning" : "Learn new facts") : null;
+    return h("section", { class: "memory" },
+      h("div", { class: "mem-head" }, h("h2", {}, "Memory"),
+        h("span", { class: "meta" }, m.due ? "Review first, then learn more" : m.next ? `Next review in ${until(m.next)}` : "Learn a few, then come back to review")),
+      h("div", { class: "mem-bar", "aria-hidden": "true" }, STAGES.map(([k]) => m[k] ? h("i", { class: k, style: `flex:${m[k]} 0 ${k === "fresh" ? 0 : 4}px` }) : null)),
+      h("dl", { class: "mem-key" }, STAGES.map(([k, name]) => h("div", {}, h("dt", {}, h("i", { class: k }), name), h("dd", {}, fmt(m[k]))))),
+      h("div", { class: "actions" }, review, fresh));
+  }
+
+  /* ---------- keeping progress safe ---------- */
+  function keepStorage() { try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch {} }
+  function backupPage() {
+    const code = btoa(JSON.stringify({ items: S.items, mem: S.mem }));
+    const out = h("textarea", { class: "input code", readonly: true, "aria-label": "Your progress code" });
+    out.value = code;
+    const inp = h("textarea", { class: "input code", "aria-label": "Progress code to restore", placeholder: "Paste a code" });
+    const said = h("p", { class: "meta status", role: "status" });
+    const copy = h("button", { class: "btn primary", onclick: async () => {
+      try { await navigator.clipboard.writeText(code); } catch { out.select(); document.execCommand("copy"); }
+      copy.textContent = "Copied";
+    } }, "Copy code");
+    const ID = /^\d+\.[a-z]\.\d+$/;
+    const restore = () => {
+      try {
+        const d = JSON.parse(atob(inp.value.trim()));
+        const items = {}, mem = {};
+        for (const [k, v] of Object.entries(d.items)) if (ID.test(k) && (v === 0 || v === 1)) items[k] = v;
+        for (const [k, v] of Object.entries(d.mem)) {
+          if (!ID.test(k) || !v) continue;
+          if (Number.isInteger(v.g) && v.g >= 0 && v.g < STEPS) mem[k] = { g: v.g };
+          else if (Number.isInteger(v.b) && v.b >= 0 && v.b < GAPS.length && Number.isFinite(v.due)) mem[k] = { b: v.b, due: v.due };
+        }
+        S.items = items; S.mem = mem; save(); go("#/");
+      } catch { said.textContent = "That code did not work. Copy the whole code and try again"; }
+    };
+    page("read", topbar("#/", "All chapters"), h("h1", {}, "Back up progress"),
+      h("p", { class: "lede" }, "Progress lives in this browser only, and some phones clear it after a week away. Save this code somewhere, like a message to yourself"),
+      out, h("div", { class: "actions" }, copy),
+      h("section", { class: "note" }, h("h2", {}, "Restore or move to another device"),
+        h("p", { class: "lede" }, "This replaces the progress on this device"), inp,
+        h("div", { class: "actions" }, h("button", { class: "btn", onclick: restore }, "Restore")), said));
+  }
+
   /* ---------- home ---------- */
   function home() {
     const all = progress(DATA);
@@ -179,7 +535,7 @@
     const totalC = DATA.reduce((n, c) => n + c.cards.length, 0);
     const [rf, rt] = S.range || [1, DATA.length ? DATA[DATA.length - 1].id : 1];
 
-    const route = h("div", { class: "route", role: "img", "aria-label": `${Math.round(all.frac * 100)} percent learned` },
+    const route = h("div", { class: "route", role: "img", "aria-label": `${Math.round(all.frac * 100)} percent answered right` },
       h("div", { class: "route-line" },
         DATA.map((c) => {
           const p = progress([c]);
@@ -201,13 +557,15 @@
         h("label", {}, h("span", {}, "From"), sel(rf, (v) => setRange(v, rt))),
         h("label", {}, h("span", {}, "To"), sel(rt, (v) => setRange(rf, v)))),
       h("div", { class: "rows" },
+        row("learn", "Learn and remember", `${NEW_FACTS} at a time`, `#/r/${r}/learn`),
         row("mix", "Mixed quiz", `${ROUND.quiz} questions`, `#/r/${r}/quiz`),
         row("cards", "Flashcards", `${ROUND.cards} cards`, `#/r/${r}/cards`),
         row("order", "Dates in order", `${scope.reduce((n, c) => n + c.timeline.length, 0)} events`, `#/r/${r}/order`)),
       h("h2", {}, "Whole book"),
       h("div", { class: "rows" },
         row("review", "Go over missed", missed ? `${missed} to fix` : "None missed", missed ? "#/review" : null),
-        row("dates", "All dates", "Timeline", "#/timeline")));
+        row("dates", "All dates", "Timeline", "#/timeline"),
+        row("clock", "Back up progress", "Code", "#/backup")));
 
     const trail = h("section", { class: "trail" }, LEGS.map((leg) => [
       h("div", { class: "leg" }, h("h2", {}, leg.name), h("p", {}, leg.note)),
@@ -216,7 +574,7 @@
         return h("li", {}, h("a", { class: "chap", href: `#/c/${c.id}` },
           stop(p.frac, c.id),
           h("span", { class: "chap-title" }, rich(c.title)),
-          h("span", { class: "meta" }, p.learned ? `${Math.round(p.frac * 100)}%` : `${p.total} facts`),
+          h("span", { class: "meta" }, p.learned ? `${Math.round(p.frac * 100)}%` : `${p.total} items`),
           icon("chevron")));
       })),
     ]));
@@ -230,8 +588,9 @@
         h("div", { class: "learned" },
           h("div", { class: "learned-head" },
             h("span", { class: "figure" }, `${Math.round(all.frac * 100)}%`),
-            h("span", { class: "meta" }, `${fmt(all.learned)} of ${fmt(all.total)} facts learned`)),
+            h("span", { class: "meta" }, `${fmt(all.learned)} of ${fmt(all.total)} answered right`)),
           route)),
+      memoryPanel(DATA, "#"),
       h("div", { class: "cols" }, trail, practice),
       h("footer", { class: "foot" },
         h("p", {}, "Questions are drawn from Seeratul Mujtabaa (Jamiatul Ulama KZN Ta’limi Board, 2021). If anything here differs from the book, the book is right."),
@@ -259,7 +618,8 @@
       topbar("#/", "All chapters"),
       h("div", { class: "chap-head" },
         stop(p.frac, c.id),
-        h("div", {}, h("h1", {}, rich(c.title)), h("p", { class: "meta" }, `${p.learned} of ${p.total} facts learned`))),
+        h("div", {}, h("h1", {}, rich(c.title)), h("p", { class: "meta" }, `${p.learned} of ${p.total} answered right`))),
+      memoryPanel([c], `#/c/${c.id}`),
       h("h2", { class: "label" }, "Read"),
       h("div", { class: "modes" },
         h("a", { class: "mode", href: `#/c/${c.id}/notes` }, icon("notes"),
@@ -270,7 +630,7 @@
           h("span", { class: "meta" }, `${c.people.length}`), icon("chevron")) : null),
       h("h2", { class: "label" }, "Practise"),
       h("div", { class: "modes" },
-        mode("cards", "cards", "Flashcards", "Flip, then mark yourself"),
+        mode("cards", "cards", "Flashcards", "Quick flip through, no schedule"),
         mode("mcq", "mcq", "Multiple choice", "Four options, one right"),
         mode("fill", "fill", "Fill in the blank", "Word bank or typing"),
         mode("match", "match", "Matching", "Pair the two columns"),
@@ -606,6 +966,8 @@
       if (!m) return chapterPage(c);
       if (m === "notes") return notesPage(c);
       if (m === "people") return peoplePage(c);
+      if (m === "learn") return learn([c], `#/c/${c.id}`, "Learn");
+      if (m === "recall") return recall([c], `#/c/${c.id}`, "Review");
       if (NAMES[m]) {
         const all = itemsOf(c, m);
         const size = m === "cards" ? ROUND.cards : m === "match" || m === "order" ? all.length : ROUND.quiz;
@@ -620,6 +982,7 @@
       const [a, b] = (parts[1] || "").split("-").map(Number);
       const chs = inRange(a || 1, b || 99), m = parts[2];
       const label = a === b ? `Chapter ${a}` : `Chapters ${a} to ${b}`;
+      if (m === "learn") return learn(chs, "#/", label);
       const pools = {
         quiz: () => pick(chs.flatMap((c) => [...itemsOf(c, "mcq"), ...itemsOf(c, "fill"), ...itemsOf(c, "who")]), ROUND.quiz),
         cards: () => pick(chs.flatMap((c) => itemsOf(c, "cards")), ROUND.cards),
@@ -638,9 +1001,18 @@
       };
       return start();
     }
+    if (parts[0] === "learn") return learn(DATA, "#/", "Learn");
+    if (parts[0] === "recall") return recall(DATA, "#/", "Review");
+    if (parts[0] === "backup") return backupPage();
     if (parts[0] === "timeline") return timelinePage();
     home();
   }
   window.addEventListener("hashchange", route);
+  // Reviews come due while the tab sleeps, so refresh the counts on return.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && (app.className === "home" || app.className === "chapter")) {
+      const y = window.scrollY; route(); window.scrollTo(0, y);
+    }
+  });
   route();
 })();
