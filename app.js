@@ -494,6 +494,136 @@
       h("div", { class: "actions" }, review, fresh));
   }
 
+  /* ---------- people and places test ---------- */
+  const NAMES_BANK = (window.SIRAH_NAMES || []).map((x) => ({ ...x, type: "name", ch: chapter(x.c) })).filter((x) => x.ch);
+  const ABOUT = { p: "People", l: "Places", both: "Both" };
+  const LENGTHS = [10, 20, 40, 0]; // 0 = every question that fits
+  const ALL_IDS = DATA.map((c) => c.id);
+  function testPrefs() {
+    const t = S.test || {};
+    return {
+      about: ABOUT[t.about] ? t.about : "both",
+      chs: Array.isArray(t.chs) ? t.chs.filter((id) => ALL_IDS.includes(id)) : ALL_IDS.slice(),
+      n: LENGTHS.includes(t.n) ? t.n : 20,
+      opts: t.opts === 3 ? 3 : 4,
+      end: !!t.end,
+    };
+  }
+  const testPool = (t) => NAMES_BANK.filter((x) => (t.about === "both" || x.t === t.about) && t.chs.includes(x.c));
+  function testItems(t) {
+    const pool = testPool(t), n = t.n || pool.length;
+    let items;
+    if (t.about === "both" && t.n) {
+      // There are far more people than places, so hold a fair share for places.
+      const l = pool.filter((x) => x.t === "l"), p = pool.filter((x) => x.t === "p");
+      const places = Math.min(l.length, Math.max(Math.floor(n / 2), n - p.length));
+      items = shuffle([...pick(l, places), ...pick(p, n - places)]);
+    } else items = pick(pool, n);
+    return items.map((x) => ({ ...x, options: shuffle([x.a, ...shuffle(x.d).slice(0, t.opts - 1)]) }));
+  }
+  function testPage() {
+    const t = testPrefs();
+    const set = (k, v) => { t[k] = v; S.test = t; save(); refresh(); };
+    const redraw = [];
+    const refresh = () => redraw.forEach((f) => f());
+    const choose = (name, key, options) => {
+      const btns = options.map(([v, label]) => [v, h("button", { class: "seg-btn", type: "button", onclick: () => set(key, v) }, label)]);
+      redraw.push(() => btns.forEach(([v, b]) => b.setAttribute("aria-pressed", String(t[key] === v))));
+      return h("div", { class: "set", role: "group", "aria-label": name }, h("h2", {}, name), h("div", { class: "seg" }, btns.map(([, b]) => b)));
+    };
+    const quick = (label, ids) => h("button", { class: "link", type: "button", onclick: () => set("chs", ids) }, label);
+    const leg = (l) => ALL_IDS.filter((id) => id >= l.from && id <= l.to);
+    const boxes = DATA.map((c) => {
+      const b = h("button", { class: "tick", type: "button", role: "checkbox", onclick: () =>
+        set("chs", t.chs.includes(c.id) ? t.chs.filter((id) => id !== c.id) : [...t.chs, c.id].sort((a, z) => a - z)) },
+        h("span", { class: "tick-box" }, icon("check")), h("span", {}, `${c.id}. `, rich(c.title)));
+      redraw.push(() => b.setAttribute("aria-checked", String(t.chs.includes(c.id))));
+      return b;
+    });
+    const chosen = h("span", { class: "meta" }), start = h("button", { class: "btn primary", onclick: () => go("#/test/go") }), fits = h("span", { class: "meta", role: "status" });
+    redraw.push(() => {
+      const have = testPool(t).length, n = t.n ? Math.min(t.n, have) : have;
+      chosen.textContent = t.chs.length === ALL_IDS.length ? "All 27" : `${t.chs.length} chosen`;
+      start.disabled = !have;
+      start.textContent = have ? `Start ${fmt(n)} ${n === 1 ? "question" : "questions"}` : "Start";
+      fits.textContent = !t.chs.length ? "Pick at least one chapter" : !have ? "These chapters have no questions like that" : t.n > have ? `Only ${have} fit these choices` : `${fmt(have)} to draw from`;
+    });
+    page("read setup",
+      topbar("#/", "All chapters"),
+      h("h1", {}, "People and places test"),
+      h("p", { class: "lede" }, "Multiple choice on who did what, and where it happened"),
+      choose("Ask about", "about", Object.entries(ABOUT)),
+      choose("Questions", "n", LENGTHS.map((n) => [n, n || "All"])),
+      choose("Options for each question", "opts", [[3, "3"], [4, "4"]]),
+      choose("Show answers", "end", [[false, "After each question"], [true, "At the end"]]),
+      h("div", { class: "set", role: "group", "aria-label": "Chapters" },
+        h("div", { class: "mem-head" }, h("h2", {}, "Chapters"), chosen),
+        h("div", { class: "quick" }, quick("All", ALL_IDS.slice()), quick("Makkah", leg(LEGS[0])), quick("Hijrah", leg(LEGS[1])), quick("Madinah", leg(LEGS[2])), quick("Clear", [])),
+        h("div", { class: "ticks" }, boxes)),
+      h("div", { class: "startbar" }, start, fits));
+    refresh();
+  }
+  function runTest() {
+    const t = testPrefs(), items = testItems(t);
+    if (!items.length) return testPage();
+    if (t.end) return exam(items);
+    session({ title: "People and places", back: "#/test", items, again: runTest });
+  }
+  const namePrompt = (it) => [h("p", { class: "kicker" }, it.k || (it.t === "p" ? "People" : "Places")), h("h1", { class: "q" }, rich(it.q))];
+
+  // Answers stay hidden until he hands it in, and he can go back and change them.
+  function exam(items) {
+    const given = new Array(items.length).fill(null);
+    let i = 0;
+    const back = "#/test", title = "People and places";
+    function draw() {
+      const it = items[i], lastOne = i === items.length - 1;
+      const btns = it.options.map((o, k) => h("button", { class: "choice", "aria-pressed": "false", onclick: () => { given[i] = o; paint(); } }, h("kbd", {}, k + 1), h("span", {}, rich(o))));
+      const next = h("button", { class: "btn primary", onclick: () => (lastOne ? handIn() : move(1)) });
+      const left = h("p", { class: "meta status", role: "status" });
+      const dots = h("div", { class: "dots" + (items.length > 30 ? " bar" : "") });
+      const paint = () => {
+        btns.forEach((b, k) => { const on = it.options[k] === given[i]; b.classList.toggle("chosen", on); b.setAttribute("aria-pressed", String(on)); });
+        next.textContent = lastOne ? "Hand in" : given[i] == null ? "Skip" : "Next";
+        const blank = given.filter((g) => g == null).length;
+        left.textContent = lastOne && blank ? `${blank} still blank` : "";
+        dots.replaceChildren(...(items.length > 30 ? [h("b", { style: `transform:scaleX(${(items.length - blank) / items.length})` })]
+          : given.map((g, k) => h("i", { class: k === i ? "cur" : g != null ? "ok" : "" }))));
+      };
+      page("run", topbar(back, title, h("span", { class: "meta" }, `${i + 1} / ${items.length}`)), dots,
+        h("p", { class: "from meta" }, h("span", {}, `Chapter ${it.ch.id} · `, rich(it.ch.title))),
+        h("div", { class: "stage" }, namePrompt(it), h("div", { class: "choices" }, btns),
+          h("div", { class: "actions" }, i ? h("button", { class: "btn", onclick: () => move(-1) }, "Previous") : null, next), left));
+      paint();
+      onKey = (e) => {
+        const k = +e.key - 1;
+        if (k >= 0 && k < btns.length) btns[k].click();
+        else if (e.key === "ArrowLeft" && i) move(-1);
+        else if (e.key === "ArrowRight" && !lastOne) move(1);
+        else if (e.key === "Enter" && !e.target.closest("button, a")) next.click();
+      };
+    }
+    const move = (d) => { i += d; draw(); };
+    function handIn() {
+      const ok = items.map((it, k) => given[k] === it.a);
+      items.forEach((it, k) => mark(it.id, ok[k]));
+      const right = ok.filter(Boolean).length, missed = items.filter((_, k) => !ok[k]);
+      const part = (k) => { const l = items.map((it, j) => [it, ok[j]]).filter(([it]) => it.t === k); return l.length ? `${ABOUT[k]} ${l.filter(([, g]) => g).length} / ${l.length}` : ""; };
+      page("run done", topbar(back, title),
+        h("div", { class: "score" }, h("span", { class: "figure" }, `${Math.round((right / items.length) * 100)}%`),
+          h("p", {}, `${right} of ${items.length} right`),
+          h("p", { class: "meta" }, [part("p"), part("l")].filter(Boolean).join(" · "))),
+        h("div", { class: "actions" },
+          missed.length ? h("button", { class: "btn primary", onclick: () => session({ title, back, items: shuffle(missed), again: runTest }) }, "Retry missed") : null,
+          h("button", { class: "btn" + (missed.length ? "" : " primary"), onclick: runTest }, "New test"),
+          h("a", { class: "btn", href: back }, "Change settings")),
+        missed.length ? h("section", { class: "note" }, h("h2", {}, "Missed"),
+          h("ul", { class: "missed" }, items.map((it, k) => ok[k] ? null : h("li", {}, h("span", {}, rich(it.q)), h("strong", {}, rich(it.a)),
+            h("span", { class: "yours" }, given[k] == null ? "Left blank" : ["You chose ", rich(given[k])]))))) : null);
+    }
+    draw();
+  }
+
   /* ---------- keeping progress safe ---------- */
   function keepStorage() { try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch {} }
   function backupPage() {
@@ -591,11 +721,14 @@
             h("span", { class: "meta" }, `${fmt(all.learned)} of ${fmt(all.total)} answered right`)),
           route)),
       memoryPanel(DATA, "#"),
+      h("div", { class: "modes feature" }, testLink("#/test", "Choose the chapters, length and options")),
       h("div", { class: "cols" }, trail, practice),
       h("footer", { class: "foot" },
         h("p", {}, "Questions are drawn from Seeratul Mujtabaa (Jamiatul Ulama KZN Ta’limi Board, 2021). If anything here differs from the book, the book is right."),
         h("p", {}, rich("ﷺ sallallahu alayhi wasallam · (RA) radhiyallahu anhu, anha or anhum · (AS) alayhis salaam"))));
   }
+  const testLink = (href, desc) => h("a", { class: "mode", href }, icon("people"),
+    h("span", { class: "mode-text" }, h("span", { class: "row-name" }, "People and places test"), h("span", { class: "mode-desc" }, desc)), icon("chevron"));
   function row(ic, name, meta, href) {
     return h(href ? "a" : "div", { class: "row" + (href ? "" : " off"), href },
       icon(ic), h("span", { class: "row-name" }, name), h("span", { class: "meta" }, meta), href ? icon("chevron") : null);
@@ -635,7 +768,8 @@
         mode("fill", "fill", "Fill in the blank", "Word bank or typing"),
         mode("match", "match", "Matching", "Pair the two columns"),
         mode("order", "order", "Put in order", "Earliest to latest"),
-        mode("who", "who", "Who is it", "Name the person from the description")),
+        mode("who", "who", "Who is it", "Name the person from the description"),
+        testLink(`#/test/${c.id}`, "Make a test from this chapter")),
       nextPrev(c));
   }
   function nextPrev(c) {
@@ -730,7 +864,7 @@
       page("run",
         topbar(back, title, h("span", { class: "meta" }, `${Math.min(firstTry.size + (isFirst ? 1 : 0), total)} / ${total}`)),
         dots,
-        it.ch ? h("p", { class: "from meta" }, `Chapter ${it.ch.id} · `, rich(it.ch.title)) : null,
+        it.ch ? h("p", { class: "from meta" }, h("span", {}, `Chapter ${it.ch.id} · `, rich(it.ch.title))) : null,
         stage);
       RENDER[it.type](it, stage, ctx);
     }
@@ -741,6 +875,7 @@
         if (it.type === "mcq") return [it.q, it.choices[it.answer]];
         if (it.type === "fill") return [it.text.replace("___", "_____"), it.answer];
         if (it.type === "who") return [it.who, it.name];
+        if (it.type === "name") return [it.q, it.a];
         if (it.type === "match") return [it.title, "Try this set again"];
         return ["Put in order" + (it.part ? `, ${it.part}` : ""), "Try this one again"];
       };
@@ -821,6 +956,10 @@
     mcq(it, stage, ctx) {
       const correct = it.choices[it.answer];
       choiceQuestion(stage, ctx, h("h1", { class: "q" }, rich(it.q)), shuffle(it.choices), correct, it.why);
+    },
+
+    name(it, stage, ctx) {
+      choiceQuestion(stage, ctx, namePrompt(it), it.options, it.a, it.why);
     },
 
     who(it, stage, ctx) {
@@ -1004,6 +1143,12 @@
     if (parts[0] === "learn") return learn(DATA, "#/", "Learn");
     if (parts[0] === "recall") return recall(DATA, "#/", "Review");
     if (parts[0] === "backup") return backupPage();
+    if (parts[0] === "test") {
+      // The test has its own address, so Back and "Change settings" return to the builder.
+      if (parts[1] === "go") return runTest();
+      if (chapter(+parts[1])) { S.test = { ...testPrefs(), chs: [+parts[1]] }; save(); }
+      return testPage();
+    }
     if (parts[0] === "timeline") return timelinePage();
     home();
   }

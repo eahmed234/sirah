@@ -162,6 +162,30 @@ a.row:hover { background: var(--raised); }
 .note .lede + .input { margin-top: 12px; }
 @media (max-width: 480px) { .mem-key { grid-template-columns: 1fr 1fr; } }
 
+/* ---------- people and places test ---------- */
+.home .feature { margin: -32px 0 48px; }
+.set { margin-top: 28px; }
+.set h2 { font: 500 15px/22px var(--ui); }
+.seg { display: flex; gap: 4px; margin-top: 8px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.seg-btn { flex: 1; min-height: 44px; padding: 8px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font-weight: 500; transition: background-color 150ms var(--ease), color 150ms var(--ease); }
+.seg-btn:hover { color: var(--text); }
+.seg-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.quick { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.quick .link { margin-top: 0; min-height: 44px; }
+.ticks { display: grid; gap: 0 16px; }
+.tick { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 0; background: none; border: 0; text-align: left; color: var(--text-2); }
+.tick-box { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--line-2); }
+.tick-box .ico { width: 14px; height: 14px; color: var(--accent-ink); visibility: hidden; }
+.tick-box svg { width: 14px; height: 14px; stroke-width: 2.5; }
+.tick[aria-checked="true"] { color: var(--text); }
+.tick[aria-checked="true"] .tick-box { background: var(--accent); border-color: var(--accent); }
+.tick[aria-checked="true"] .ico { visibility: visible; }
+.startbar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 16px; margin-top: 24px; padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); z-index: 2; }
+.choice.chosen { border-color: var(--accent); background: var(--raised); }
+.yours { font-size: 13px; color: var(--no); }
+.score p.meta { font-size: 13px; color: var(--muted); margin-top: 4px; }
+@media (min-width: 600px) { .ticks { grid-template-columns: 1fr 1fr; } }
+
 /* ---------- top bar ---------- */
 .top { display: flex; align-items: center; justify-content: space-between; height: 64px; }
 .back { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 8px; margin-left: -8px; border-radius: 8px; color: var(--text-2); font-weight: 500; transition: background-color 150ms var(--ease), color 150ms var(--ease); }

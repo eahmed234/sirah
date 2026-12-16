@@ -1,5 +1,6 @@
 // Bundles data/chNN.json into data.js and checks every item is well formed.
 // Run: node build.mjs
+import { buildNames } from "./names.mjs";
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 
 const dir = new URL("./data/", import.meta.url);
@@ -42,9 +43,11 @@ for (const f of files) {
 }
 
 chapters.sort((a, b) => a.id - b.id);
-writeFileSync(new URL("./data.js", import.meta.url), "window.SIRAH_DATA = " + JSON.stringify(chapters) + ";\n");
+const names = buildNames(chapters);
+writeFileSync(new URL("./data.js", import.meta.url), "window.SIRAH_DATA = " + JSON.stringify(chapters) + ";\nwindow.SIRAH_NAMES = " + JSON.stringify(names) + ";\n");
 
 const sum = (k) => chapters.reduce((n, c) => n + c[k].length, 0);
 console.log(`${chapters.length} chapters: ${sum("cards")} cards, ${sum("mcq")} mcq, ${sum("fill")} fill, ${sum("match")} match sets, ${sum("timeline")} timeline, ${sum("people")} people`);
 for (const c of chapters) console.log(`  ${String(c.id).padStart(2)} ${c.title}: ${c.cards.length}/${c.mcq.length}/${c.fill.length}/${c.match.length}/${c.timeline.length}/${c.people.length}`);
+console.log(`People and places test: ${names.filter((n) => n.t === "p").length} people, ${names.filter((n) => n.t === "l").length} places`);
 if (problems.length) { console.log("\nProblems (items dropped):\n" + problems.join("\n")); }
